@@ -1,0 +1,62 @@
+package com.ait.app.entity;
+
+
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToOne;
+import jakarta.persistence.Table;
+import lombok.Data;
+
+@Entity
+@Data
+@Table(name = "restaurant_addresses")
+public class RestaurantAddress {
+    public Long getRestaurantId() {
+        return restaurant == null ? null : restaurant.getId();
+    }
+
+	@Id
+	@GeneratedValue(strategy = GenerationType.IDENTITY)
+	private Long id;
+	
+	@Column(nullable = false)
+	private int shopNo;
+	
+	@Column(nullable = false)
+	private String street;
+	
+	@Column(nullable = false)
+	private String area;
+	
+	@Column(nullable = false)
+	private String city;
+	
+	@Column(nullable=false)
+	private String state;
+	
+	@Column(nullable = false)
+	private String pincode;
+	
+	private Double latitude;
+	
+	private Double longitude;
+	
+	@OneToOne
+	@JsonIgnore
+	@JoinColumn(name = "restaurant_id")
+	@lombok.EqualsAndHashCode.Exclude
+	@lombok.ToString.Exclude
+	private Restaurant restaurant;
+
+	
+	
+	
+	
+}

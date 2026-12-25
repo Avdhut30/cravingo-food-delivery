@@ -1,0 +1,183 @@
+# CravinGo - Food Delivery
+
+A full-stack food delivery application built with React, Spring Boot, and PostgreSQL.
+It includes customer ordering, restaurant management, delivery workflows, GPS address
+selection, and an administrator dashboard.
+
+This version is maintained by [Avdhut Shinde](https://github.com/Avdhut30) and builds
+on the original [AIT Food Delivery B02 group project](https://github.com/AmitItProductBatch/ait-foodapp-group-B02).
+Backend and frontend source are in their respective top-level folders.
+
+## Start
+
+Start Docker Desktop, then run this in Git Bash from the project root:
+
+```bash
+bash start-backend.sh
+```
+
+The script uses the Android Studio JDK when JAVA_HOME is missing, waits for the
+project's PostgreSQL container, and starts Spring Boot using the local profile.
+Leave that terminal open. In another terminal:
+
+```bash
+cd food-delivery-frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:4002 and choose **Panels**, then **Administrator**.
+Under **Connection settings**, set the URL to `http://localhost:8082` if needed.
+Enter these local development credentials and click **Log in**:
+
+- Username/email: `admin@foodapp.local`
+- Password: `FoodApp@2026!`
+
+Credentials remain in frontend memory and must be re-entered after refreshing.
+The account and four standard roles are created only with the `local` profile.
+Existing accounts are never overwritten. To customize the initial account, set
+`APP_LOCAL_EMAIL` and `APP_LOCAL_PASSWORD` before its first creation.
+Production has no seeded development account.
+
+Each panel has its own login and signup pages, accessible from **Panels**:
+
+| Panel | Login | Signup |
+| --- | --- | --- |
+| Customer | `/#/customer/login` | `/#/customer/signup` |
+| Administrator | `/#/admin/login` | `/#/admin/signup` |
+| Restaurant owner | `/#/owner/login` | `/#/owner/signup` |
+| Delivery partner | `/#/delivery/login` | `/#/delivery/signup` |
+
+Login validates that the account belongs to the selected panel. Customer signup
+is public. Owners and delivery partners submit an application from their signup
+page without needing administrator credentials. Save the private application
+reference to check status on the same signup page. A pending application cannot
+log in. The reference is saved in this browser when storage is available; no
+application passwords are stored in browser storage.
+
+Administrators review applications in **Admin Hub → Partner Applications**. They
+can approve or reject pending applications, with a required reason for rejection.
+Applicants can read the review note using their reference. Approval creates the
+account and links it to a new restaurant with its dispatch address, or a new
+active delivery profile. New restaurants start closed until their menu is ready;
+owners can open them from Manage menu, or admins from Restaurants & Addresses. Rejected applicants
+should contact an administrator; duplicate applications are blocked. Decisions
+are final, and simultaneous reviews cannot create duplicate profiles.
+
+Creation of additional administrators still requires an existing administrator's
+authorization. Customers can add their delivery address after signing up. Restart
+the backend after updating: local schema update creates the new
+`onboarding_applications` table. This flow provides in-app status checking; it
+does not send approval emails.
+
+If a partner login is rejected, check the application status first. A **PENDING**
+application has no login account until an administrator approves it in
+**Admin Hub → Partner Applications**. Approval uses the password selected when
+applying. Login email matching ignores capitalization and surrounding spaces;
+passwords remain case-sensitive. Restart the backend after updating login code.
+
+Restaurant owners can open **Restaurant panel → Manage menu** to add dishes
+manually, including name, description, INR price, cuisine, vegetarian status,
+and availability. **Edit** updates a dish's details or marks it sold out without
+deleting it. Each owner can manage only the restaurant linked to their account;
+changes use the same menu data shown to customers. Use **Open restaurant** in
+Manage menu when ready to accept orders; at least one available dish is required.
+Use **Close restaurant** to pause ordering. Customer Add buttons show
+**Restaurant closed** or **Sold out** when ordering is unavailable.
+
+The local profile seeds six sample Pune restaurants with 24 dishes: Gourmet
+Kitchen, Deccan Dosa House, Forno Pizza Co., Wok & Bowl, Burger Yard, and Pune
+Misal & More. Each has a dispatch address and its own menu, prices and dietary
+labels. Restart the local backend to populate missing entries in an existing
+database; existing dishes and restaurant edits are preserved. The catalog can be
+browsed without signing in. Cart and checkout still require authentication.
+These are sample businesses and menus for local development.
+
+Use COD for the local checkout demonstration. Delivery fees are calculated on the
+server and COD payments stay PENDING until an administrator records collection.
+Order transitions are PLACED → CONFIRMED → PREPARING → OUT_FOR_DELIVERY → DELIVERED;
+cancellation is allowed only from PLACED or CONFIRMED.
+
+## Backend checks
+
+- http://localhost:8082/ returns a public status message.
+- http://localhost:8082/actuator/health reports database health without login.
+- `/api/auth/me` returns the authenticated username and authorities using HTTP Basic authentication.
+- Database: localhost:5002, database fooddelivery02, postgres/postgres by default.
+- Registration uses email as the login name and stores BCrypt password hashes.
+- Anonymous registration can create CUSTOMER accounts only; role changes require ADMIN.
+- Local logging uses the console without requiring Loki.
+
+## Verification
+
+```bash
+cd food-delivery-backend
+bash mvnw test
+```
+
+Backend tests use an isolated H2 database with the local profile rather than the
+production PostgreSQL database. They cover startup, status/health, valid and
+invalid authentication, role IDs, CORS preflight, privileged signup rejection,
+pending partner applications, approval and linked profiles, rejection notes,
+duplicate decisions, and admin-only application review.
+
+```bash
+cd food-delivery-frontend
+node src/api.test.js
+npm run build
+node src/buttonWiring.test.js
+npm run test:browser
+```
+
+Frontend tests check server URL persistence, authentication, menu rules, and button
+wiring. Browser tests launch headless Microsoft Edge with an isolated Vite server
+on port 4174 and mocked API responses, covering cart/address dialogs, all demo
+payment methods, quote retry, cancellation errors, admin tabs and approvals,
+owner menu actions, delivery assignment, GPS permissions, and delivery progress.
+They do not alter your live database. The backend integration suite uses H2 and
+exercises real address, quantity, checkout, assignment, and delivery endpoints.
+Run browser tests with Microsoft Edge installed; API and browser tests cover
+different layers of the same workflows.
+
+The cart's **Add New** address form appears above the cart drawer. Checkout without
+an address opens the form instead of presenting a disabled button. Address saving
+requires the full address and GPS/manual coordinates, then selects the saved
+address and calculates delivery fees. Quote errors have a retry action. Cart minus
+decreases quantity; the trash button removes the line. Customer order pages show
+only customer actions, and cancellation is unavailable once preparation starts.
+Failed admin deletes/cancellations display the actual error instead of a false
+success message. Additional customer accounts and addresses can be created by an
+admin without switching the admin's signed-in identity.
+
+Owners and administrators can assign an active delivery partner after confirming
+an order. The assigned delivery partner sees the order in their panel and can
+advance pickup and delivery. A partner cannot receive a second active assignment.
+Payment remains a demo; production gateways, email, Google Maps, and optional
+external services require their own configuration.
+
+## Precise customer delivery location
+
+In Cart, choose Add New and Use my current location. The browser requests a fresh,
+high-accuracy GPS fix for up to 20 seconds and retains the most accurate reading.
+It stops early at a reported accuracy of 10 metres or better. This is a target,
+not a guarantee; desktops and indoor devices may report much larger uncertainty.
+Customers should confirm their building entrance and flat details before saving.
+GPS collection stops when the address dialog closes; this does not enable ongoing
+customer tracking.
+
+For the interactive map, draggable entrance pin, address search, and optional
+reverse-geocoded address suggestions, create `food-delivery-frontend/.env.local`:
+
+```dotenv
+VITE_GOOGLE_MAPS_API_KEY=your_browser_key
+VITE_GOOGLE_MAPS_MAP_ID=your_map_id
+```
+
+Enable Maps JavaScript API and Geocoding API in the Google Cloud project with
+billing configured. Restrict the browser key to your localhost/deployment HTTP
+referrers and only the required APIs. Restart Vite after setting environment
+variables. Without a key, GPS and manual coordinates still work. Suggestions are
+applied only when the customer chooses Use suggested address; verify postcode,
+street, house and building details. Production geolocation requires HTTPS.
+
+Location checks: `cd food-delivery-frontend && node --test src/preciseLocation.test.js`.
