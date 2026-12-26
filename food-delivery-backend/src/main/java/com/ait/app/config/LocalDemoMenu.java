@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 
 @Component
-@Profile("local")
+@Profile({"local", "cloud-demo"})
 @Order(1)
 @RequiredArgsConstructor
 public class LocalDemoMenu implements CommandLineRunner {
