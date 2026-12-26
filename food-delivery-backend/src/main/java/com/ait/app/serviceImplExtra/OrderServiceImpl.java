@@ -34,6 +34,9 @@ import com.ait.app.service.OrderService;
 public class OrderServiceImpl implements OrderService {
 
 	@Autowired
+	com.ait.app.live.OrderLiveEvents liveEvents;
+
+	@Autowired
 	OrderRepository orderRepository;
 
 	@Autowired
@@ -183,6 +186,7 @@ public class OrderServiceImpl implements OrderService {
 		order.setTotalAmount(totalAmount);
 
 		Order savedOrder = orderRepository.save(order);
+        liveEvents.publish(savedOrder);
 
 		cartItemRepository.deleteByCartId(cart.getId());
         // Keep an already-loaded collection in sync; merging deleted entries can fail checkout.
@@ -236,6 +240,7 @@ public class OrderServiceImpl implements OrderService {
 	}
 
 	@Override
+	@Transactional
 	public OrderResponseDto updateOrder(int id, String status) {
 
 		if (id <= 0) {
@@ -265,6 +270,7 @@ public class OrderServiceImpl implements OrderService {
 		order.setOrderStatus(status);
 
 		Order updatedOrder = orderRepository.save(order);
+        liveEvents.publish(updatedOrder);
 
 		OrderResponseDto response = convertToResponseDto(updatedOrder);
 
@@ -272,6 +278,7 @@ public class OrderServiceImpl implements OrderService {
 	}
 
 	@Override
+	@Transactional
 	public void cancelOrder(int id) {
 
 		if (id <= 0) {
@@ -293,6 +300,7 @@ public class OrderServiceImpl implements OrderService {
 		order.setOrderStatus("CANCELLED");
 
 		orderRepository.save(order);
+        liveEvents.publish(order);
 	}
 
 	public OrderResponseDto convertToResponseDto(Order order) {

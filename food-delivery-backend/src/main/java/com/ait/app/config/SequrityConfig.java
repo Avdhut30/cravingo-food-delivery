@@ -16,6 +16,7 @@ public class SequrityConfig {
 
 		http.cors(Customizer.withDefaults()).csrf(csrf -> csrf.disable())
 		.authorizeHttpRequests(auth -> auth
+                .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC).permitAll()
 				.requestMatchers("/").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/onboarding/applications").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/onboarding/applications/*").permitAll()

@@ -23,7 +23,8 @@ async function fixture(page,role='CUSTOMER',options={}) {
   if(path==='/api/user-address'&&method==='POST'){const target=state.users.find(u=>u.id===request.postDataJSON().userId);target.addresses.push({...request.postDataJSON(),id:20});return reply('Saved',201)}
   if(path==='/api/restaurants/107'&&method==='DELETE')return reply('Restaurant has active orders',409)
   if(path==='/api/restaurants')return reply([restaurant])
-  if(path==='/api/restaurant-addresses')return reply([{id:30,restaurantId:107,latitude:18.52,longitude:73.85}])
+  if(path==='/api/restaurant-addresses')return reply([{id:30,restaurantId:107,shopNo:7,street:'Main Street',area:'Central',city:'Pune',state:'Maharashtra',pincode:'411001',latitude:18.52,longitude:73.85}])
+  if(path==='/api/restaurant-addresses/30'&&method==='PUT')return reply({...request.postDataJSON(),id:30})
   if(path==='/food/all')return reply([food])
   if(path==='/api/cart'&&method==='POST')return reply('Created',201)
   if(path==='/api/cart/1')return reply(state.cart)
@@ -34,12 +35,14 @@ async function fixture(page,role='CUSTOMER',options={}) {
   }
   if(path==='/api/cart/items/11'&&method==='DELETE'){state.cart.items=[];state.cart.totalAmount=0;return reply('Removed')}
   if(path==='/api/cart/items/11/quantity'){state.cart.items[0].quantity=Number(url.searchParams.get('quantity'));state.cart.items[0].subtotal=state.cart.items[0].quantity*150;state.cart.totalAmount=state.cart.items[0].subtotal;return reply({})}
+  if(path==='/api/prices/delivery-fee' && state.demoDelivery)return reply({demo:true,distance:null,deliveryFee:state.cart.totalAmount>=500?0:30})
+  if(path==='/api/prices/delivery-fee' && state.outsideRadius)return reply({message:'Address is outside the delivery radius',code:'OUTSIDE_DELIVERY_RADIUS',distance:42,maxRadius:15},400)
   if(path==='/api/prices/delivery-fee')return state.quoteFailure ? reply('Delivery service temporarily unavailable',503) : reply({deliveryFee:30,distance:2})
   if(path==='/api/orders'&&method==='POST'){
    const order={orderId:40,userId:1,restaurantId:107,items:[{itemName:food.foodname,quantity:1,totalPrice:150}],orderStatus:'PLACED',paymentStatus:'PENDING',paymentMethod:request.postDataJSON().paymentMethod,totalAmount:180}
    state.orders.push(order);state.cart={cartId:10,restaurantId:107,items:[],totalAmount:0};return reply(order,201)
   }
-  if(path==='/api/orders')return reply(state.orders)
+  if(path==='/api/orders')return state.orderFailure ? reply('Temporarily unavailable',503) : reply(state.orders)
   if(path==='/api/orders/40'&&method==='DELETE')return state.cancelFailure ? reply('Order can no longer be cancelled',400) : (state.orders[0].orderStatus='CANCELLED',reply('Cancelled'))
   if(path==='/api/orders/40/tracking')return reply({})
   if(path==='/api/payments'&&method==='POST')return reply({id:50,paymentMethod:'COD',paymentStatus:'PENDING'},201)
@@ -55,7 +58,7 @@ async function fixture(page,role='CUSTOMER',options={}) {
   if(path==='/api/owner/menu/status'){restaurant.open=request.postDataJSON().open;return reply({open:restaurant.open})}
   if(path.endsWith('/delivery-partners'))return reply([{id:7,name:'Test Driver',vehicleType:'SCOOTER'}])
   if(path.endsWith('/assignment'))return reply({partnerId:7,partnerName:'Test Driver'})
-  if(path==='/api/owner/panel'||path==='/api/delivery/panel')return reply({linked:true,orders:[{id:40,status:state.partnerStatus|| (role==='OWNER'?'PLACED':'PREPARING'),restaurant:restaurant.name,total:180}]})
+  if(path==='/api/owner/panel'||path==='/api/delivery/panel')return reply({linked:true,orders:state.partnerOrders || [{id:40,status:state.partnerStatus|| (role==='OWNER'?'PLACED':'PREPARING'),restaurant:restaurant.name,total:180}]})
   if(path.includes('/panel/orders/40')){state.partnerStatus=url.searchParams.get('status');return reply({})}
   if(path==='/api/delivery/location')return reply({})
   return reply([])
@@ -241,4 +244,249 @@ test('admin creates a customer without changing the administrator session',async
  await expect(page.getByText('Customer created. Your administrator session is unchanged.',{exact:true})).toBeVisible()
  await expect(page.getByRole('button',{name:'Admin Hub',exact:true})).toBeVisible()
  expect(state.users.some(u=>u.email==='new-customer@example.test')).toBeTruthy()
+})
+
+
+test('customer notifications follow order status without replaying history or duplicating alerts',async({page})=>{
+ const state=await fixture(page,'CUSTOMER',{orders:[{orderId:40,userId:1,orderStatus:'PLACED',items:[],totalAmount:180,paymentMethod:'COD'}]})
+ await page.getByRole('button',{name:'Order notifications',exact:true}).click()
+ const panel=page.getByRole('region',{name:'Order notifications'})
+ await expect(panel.getByText('Order updates refresh automatically while this page is open.')).toBeVisible()
+ await expect(panel.getByText("You're all caught up")).toBeVisible()
+ for(const [status,title] of [['CONFIRMED','Order confirmed'],['PREPARING','In the kitchen'],['OUT_FOR_DELIVERY','On the way'],['DELIVERED','Delivered']]) {
+  state.orders[0].orderStatus=status
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await expect(panel.locator('li').first().locator('strong')).toContainText(title)
+ }
+ await expect(panel.locator('li')).toHaveCount(4)
+ await page.screenshot({path:'../.publish/notifications-preview.png'})
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+ await expect(panel.locator('li')).toHaveCount(4)
+ await expect(page.getByRole('button',{name:'Order notifications, 4 unread',exact:true})).toBeVisible()
+ await panel.getByRole('button',{name:'Mark all as read'}).click()
+ await expect(page.getByRole('button',{name:'Order notifications',exact:true})).toBeVisible()
+ await panel.getByRole('button',{name:'View my orders'}).click()
+ await expect(page.getByRole('heading',{name:'Order History & Live Tracking'})).toBeVisible()
+ await expect(page.locator('.order-status-pill').first()).toHaveText('DELIVERED')
+})
+
+test('notifications recover after a failed request and disappear on sign out',async({page})=>{
+ const state=await fixture(page,'CUSTOMER',{orderFailure:true})
+ await page.getByRole('button',{name:'Order notifications',exact:true}).click()
+ const panel=page.getByRole('region',{name:'Order notifications'})
+ await expect(panel.getByText('Updates paused. We will retry automatically.')).toBeVisible()
+ state.orderFailure=false
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+ await expect(panel.getByText('Order updates refresh automatically while this page is open.')).toBeVisible()
+ state.orders.push({orderId:42,userId:1,orderStatus:'PLACED',items:[],totalAmount:150})
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+ await expect(panel.locator('li').first().locator('strong')).toContainText('Order received')
+ await page.keyboard.press('Escape')
+ await expect(page.getByRole('button',{name:'Order notifications, 1 unread',exact:true})).toBeFocused()
+ await page.getByRole('button',{name:'Account',exact:true}).click()
+ await page.getByRole('button',{name:'Sign out',exact:true}).click()
+ await expect(page.getByRole('button',{name:/Order notifications/})).toHaveCount(0)
+})
+
+test('customer notification bell is not exposed to administrators',async({page})=>{
+ await fixture(page,'ADMIN')
+ await expect(page.getByRole('button',{name:/Order notifications/})).toHaveCount(0)
+})
+
+
+test('mobile notifications refresh on the timer and fit the viewport',async({page})=>{
+ await page.setViewportSize({width:390,height:844})
+ const state=await fixture(page,'CUSTOMER',{orders:[{orderId:40,userId:1,orderStatus:'PLACED',items:[],totalAmount:180,paymentMethod:'COD'}]})
+ await page.getByRole('button',{name:'Order notifications',exact:true}).click()
+ const panel=page.getByRole('region',{name:'Order notifications'})
+ await expect(panel.getByText('Order updates refresh automatically while this page is open.')).toBeVisible()
+ state.orders[0].orderStatus='CONFIRMED'
+ await expect(panel.locator('li').first().locator('strong')).toContainText('Order confirmed',{timeout:15000})
+ const cartBounds=await page.getByRole('button',{name:'Cart',exact:true}).boundingBox()
+ expect(cartBounds.x+cartBounds.width).toBeLessThanOrEqual(390)
+ const bounds=await panel.boundingBox()
+ expect(bounds.x).toBeGreaterThanOrEqual(0)
+ expect(bounds.x+bounds.width).toBeLessThanOrEqual(390)
+ await page.screenshot({path:'../.publish/notifications-mobile-preview.png'})
+})
+
+
+test('GPS retries a failing precise provider using the standard location provider',async({page})=>{
+ await page.addInitScript(()=>Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+  watchPosition(success,failure){queueMicrotask(()=>failure({code:2,message:'Precise provider unavailable'}));return 11},
+  clearWatch(){},
+  getCurrentPosition(success){queueMicrotask(()=>success({coords:{latitude:18.5301,longitude:73.8602,accuracy:20},timestamp:Date.now()}))}
+ }}))
+ await fixture(page);await openCart(page)
+ await page.getByRole('button',{name:'+ Add New',exact:true}).click()
+ const dialog=page.getByRole('dialog',{name:'Add delivery address'})
+ await dialog.getByRole('button',{name:'Use my current location',exact:true}).click()
+ await expect(dialog.getByText('Device location received',{exact:true})).toBeVisible()
+ await expect(dialog.getByText('18.530100, 73.860200',{exact:true})).toBeVisible()
+ await expect(dialog.getByRole('button',{name:'Stop GPS search'})).toHaveCount(0)
+ await expect(dialog.getByRole('button',{name:'Save delivery address'})).toBeEnabled()
+ await dialog.getByRole('button',{name:'Location selected - Edit coordinates'}).click()
+ await expect(dialog.getByLabel('Latitude',{exact:true})).toHaveValue('18.5301')
+})
+
+test('GPS permission denial is actionable and retry can recover',async({page})=>{
+ await page.addInitScript(()=>{
+  let calls=0
+  Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+   watchPosition(success,failure){calls++;queueMicrotask(()=>calls===1 ? failure({code:1}) : success({coords:{latitude:18.53,longitude:73.86,accuracy:15},timestamp:Date.now()}));return calls},
+   clearWatch(){}
+  }})
+ })
+ await fixture(page);await openCart(page)
+ await page.getByRole('button',{name:'+ Add New',exact:true}).click()
+ const dialog=page.getByRole('dialog',{name:'Add delivery address'})
+ await dialog.getByRole('button',{name:'Use my current location',exact:true}).click()
+ await expect(dialog.getByRole('alert')).toContainText('Location access is blocked')
+ await expect(dialog.getByRole('button',{name:'Use my current location',exact:true})).toBeEnabled()
+ await dialog.getByRole('button',{name:'Use my current location',exact:true}).click()
+ await expect(dialog.getByText('Device location received',{exact:true})).toBeVisible()
+ await expect(dialog.getByRole('alert')).toHaveCount(0)
+})
+
+test('coarse GPS is usable immediately and a map pin overrides it without a Google key',async({page})=>{
+ await page.addInitScript(()=>Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+  watchPosition(success){window.testGpsSuccess=success;return 19},clearWatch(){},getCurrentPosition(){}
+ }}))
+ await fixture(page);await openCart(page)
+ await page.route('https://tile.openstreetmap.org/**',route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jq1kAAAAASUVORK5CYII=','base64')}))
+ await page.getByRole('button',{name:'+ Add New',exact:true}).click()
+ const dialog=page.getByRole('dialog',{name:'Add delivery address'})
+ await dialog.getByRole('button',{name:'Use my current location',exact:true}).click()
+ await expect(dialog.getByRole('button',{name:'Enter coordinates manually',exact:true})).toBeVisible()
+ await page.evaluate(()=>window.testGpsSuccess({coords:{latitude:18.53,longitude:73.86,accuracy:5000},timestamp:Date.now()}))
+ await expect(dialog.getByText('Device location received',{exact:true})).toBeVisible()
+ await expect(dialog.getByRole('button',{name:'Stop GPS search'})).toBeVisible()
+ await expect(dialog.getByRole('button',{name:'Save delivery address'})).toBeEnabled()
+ await dialog.getByRole('button',{name:'Check location on map',exact:true}).click()
+ const map=dialog.getByRole('region',{name:'Delivery entrance map'})
+ await expect(map.locator('.leaflet-marker-icon')).toBeVisible()
+ await expect(map.locator('.leaflet-overlay-pane path')).toBeVisible()
+ await map.click({position:{x:180,y:110}})
+ await expect(dialog.getByText('Entrance selected manually',{exact:true})).toBeVisible()
+ await expect(dialog.getByRole('button',{name:'Stop GPS search'})).toHaveCount(0)
+ await expect(map.locator('.leaflet-overlay-pane path')).toHaveCount(0)
+ await page.evaluate(()=>window.testGpsSuccess({coords:{latitude:0,longitude:0,accuracy:1},timestamp:Date.now()}))
+ await dialog.getByRole('button',{name:'Location selected - Edit coordinates'}).click()
+ await expect(dialog.getByLabel('Latitude',{exact:true})).not.toHaveValue('0')
+})
+
+test('GPS with no provider response stops at the deadline and leaves map selection available',async({page})=>{
+ test.setTimeout(45000)
+ await page.addInitScript(()=>Object.defineProperty(navigator,'geolocation',{configurable:true,value:{watchPosition(){return 5},clearWatch(){},getCurrentPosition(){}}}))
+ await fixture(page);await openCart(page)
+ await page.getByRole('button',{name:'+ Add New',exact:true}).click()
+ const dialog=page.getByRole('dialog',{name:'Add delivery address'})
+ await dialog.getByRole('button',{name:'Use my current location',exact:true}).click()
+ await expect(dialog.getByRole('alert')).toContainText('Your device could not provide a location',{timeout:20000})
+ await expect(dialog.getByRole('button',{name:'Stop GPS search'})).toHaveCount(0)
+ await expect(dialog.getByRole('button',{name:'Choose location on map',exact:true})).toBeEnabled()
+ await expect(dialog.getByRole('button',{name:'Use my current location',exact:true})).toBeEnabled()
+})
+
+
+test('out of radius checkout shows real distance once and recovers after location correction',async({page})=>{
+ const state=await fixture(page,'CUSTOMER',{outsideRadius:true});await openCart(page)
+ await page.getByRole('button',{name:'+ Add New',exact:true}).click();await fillAddress(page)
+ const notice=page.getByRole('alert').filter({hasText:'Delivery is not available for this address'})
+ await expect(notice).toContainText('42 km apart')
+ await expect(notice).toContainText('within 15 km')
+ await expect(page.getByText('Estimated distance: 42 km (delivery limit: 15 km)',{exact:true})).toBeVisible()
+ await expect(page.getByText(/Estimated Distance: ~0/)).toHaveCount(0)
+ await expect(page.getByRole('button',{name:'Delivery unavailable - update location'})).toBeDisabled()
+ await expect(page.locator('.toast').filter({hasText:'outside the delivery radius'})).toHaveCount(0)
+ await expect(page.getByText('Awaiting delivery quote',{exact:true})).toBeVisible()
+ await expect(page.getByText('FREE',{exact:true})).toHaveCount(0)
+ state.outsideRadius=false
+ await notice.getByRole('button',{name:'Retry delivery quote'}).click()
+ await expect(notice).toHaveCount(0)
+ await expect(page.getByRole('button',{name:/Place Order/})).toBeEnabled()
+})
+
+test('administrator corrects an existing dispatch pin with PUT instead of creating a duplicate',async({page})=>{
+ const state=await fixture(page,'ADMIN')
+ await page.getByLabel('Target Restaurant',{exact:true}).selectOption('107')
+ await expect(page.getByLabel('Restaurant latitude')).toHaveValue('18.52')
+ await page.getByLabel('Restaurant latitude').fill('18.4901')
+ await page.getByLabel('Restaurant longitude').fill('73.8002')
+ await page.getByRole('button',{name:'Save restaurant dispatch address'}).click()
+ await expect(page.getByText('Restaurant dispatch address saved!',{exact:true})).toBeVisible()
+ expect(state.requests.some(r=>r.path==='/api/restaurant-addresses/30'&&r.method==='PUT'&&r.body.latitude===18.4901&&r.body.longitude===73.8002)).toBeTruthy()
+ expect(state.requests.some(r=>r.path==='/api/restaurant-addresses'&&r.method==='POST')).toBeFalsy()
+})
+
+
+test('fictional restaurant demo delivery skips the radius block and completes checkout',async({page})=>{
+ const state=await fixture(page,'CUSTOMER',{demoDelivery:true,outsideRadius:true});await openCart(page)
+ await page.getByRole('button',{name:'+ Add New',exact:true}).click();await fillAddress(page)
+ await expect(page.getByText('These restaurants are fictional. Delivery is simulated, so you can test checkout with your saved address.',{exact:true})).toBeVisible()
+ await expect(page.getByText('Demo delivery - available to your selected address',{exact:true})).toBeVisible()
+ await expect(page.getByText('Demo delivery fee',{exact:true})).toBeVisible()
+ await expect(page.getByText(/Estimated distance:/)).toHaveCount(0)
+ await expect(page.getByRole('button',{name:'Delivery unavailable - update location'})).toHaveCount(0)
+ await page.getByRole('button',{name:'Cash on delivery',exact:true}).click()
+ await page.getByRole('button',{name:/Place Order/}).click()
+ await expect(page.getByRole('heading',{name:'Order History & Live Tracking'})).toBeVisible()
+ expect(state.orders).toHaveLength(1)
+})
+
+
+async function mockLiveEvents(page) {
+ await page.addInitScript(()=>{
+  const original=window.fetch.bind(window)
+  window.fetch=(input,options)=>{
+   if(String(typeof input==='string'?input:input.url).includes('/api/orders/events')) {
+    return Promise.resolve(new Response(new ReadableStream({start(controller){
+     const send=event=>controller.enqueue(new TextEncoder().encode(`event: ${event}\ndata: {}\n\n`))
+     window.emitTestOrderEvent=()=>send('orders-changed');send('ready')
+     options.signal.addEventListener('abort',()=>{try{controller.close()}catch{}})
+    }}),{headers:{'Content-Type':'text/event-stream'}}))
+   }
+   return original(input,options)
+  }
+ })
+}
+
+test('SSE immediately refreshes customer order notifications',async({page})=>{
+ await mockLiveEvents(page)
+ const state=await fixture(page,'CUSTOMER',{orders:[{orderId:40,userId:1,orderStatus:'PLACED',items:[],totalAmount:180,paymentMethod:'COD'}]})
+ await page.getByRole('button',{name:'Order notifications',exact:true}).click()
+ const panel=page.getByRole('region',{name:'Order notifications'})
+ await expect(panel.getByText('Live updates connected.',{exact:true})).toBeVisible()
+ state.orders[0].orderStatus='CONFIRMED'
+ await page.evaluate(()=>window.emitTestOrderEvent())
+ await expect(panel.locator('li').first().locator('strong')).toContainText('Order confirmed')
+})
+
+for(const role of ['OWNER','DELIVERY_BOY'])test(`SSE delivers new assignments to ${role} without manual refresh`,async({page})=>{
+ await mockLiveEvents(page)
+ const state=await fixture(page,role,{partnerOrders:[]})
+ await expect(page.getByText('Live updates connected.',{exact:true})).toBeVisible()
+ await expect(page.getByText('No orders assigned yet.',{exact:true})).toBeVisible()
+ state.partnerOrders.push({id:40,status:role==='OWNER'?'PLACED':'PREPARING',restaurant:'Test Kitchen',total:180})
+ await page.evaluate(()=>window.emitTestOrderEvent())
+ await expect(page.getByText('Order #40',{exact:true})).toBeVisible()
+ await expect(page.getByRole('button',{name:role==='OWNER'?'Mark confirmed':'Mark out for delivery',exact:true})).toBeVisible()
+})
+
+test('SSE refreshes administrator order monitoring',async({page})=>{
+ await mockLiveEvents(page)
+ const state=await fixture(page,'ADMIN',{orders:[{orderId:40,userId:1,orderStatus:'PLACED',items:[],totalAmount:180,paymentMethod:'COD'}]})
+ await page.getByRole('button',{name:'My Orders'}).click()
+ await expect(page.getByText(/Live updates connected/)).toBeVisible()
+ state.orders[0].orderStatus='CONFIRMED'
+ await page.evaluate(()=>window.emitTestOrderEvent())
+ await expect(page.locator('.order-status-pill').first()).toHaveText('CONFIRMED')
+})
+
+test('restaurant owners can reject an incoming order',async({page})=>{
+ const state=await fixture(page,'OWNER')
+ page.on('dialog',dialog=>dialog.accept())
+ await page.getByRole('button',{name:'Reject order',exact:true}).click()
+ await expect(page.getByText('CANCELLED',{exact:true})).toBeVisible()
+ expect(state.partnerStatus).toBe('CANCELLED')
 })

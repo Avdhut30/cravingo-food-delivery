@@ -102,7 +102,12 @@ public class GlobalExceptionHandling {
 	@ExceptionHandler(DeliveryFeeException.class)
 	public ResponseEntity handleDeliveryFeeException(DeliveryFeeException deliveryFeeException) {
 
-		return new ResponseEntity(deliveryFeeException.getMessage(), deliveryFeeException.getHttpStatus());
+		if (deliveryFeeException.getDistance() != null) {
+            return ResponseEntity.status(deliveryFeeException.getHttpStatus()).body(java.util.Map.of(
+                "message", deliveryFeeException.getMessage(), "code", "OUTSIDE_DELIVERY_RADIUS",
+                "distance", deliveryFeeException.getDistance(), "maxRadius", deliveryFeeException.getMaxRadius()));
+        }
+        return new ResponseEntity(deliveryFeeException.getMessage(), deliveryFeeException.getHttpStatus());
 	}
 
 	@ExceptionHandler(UserAddressException.class)

@@ -37,6 +37,7 @@ services:
       app.name: "fooddelivery-backend02"
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      DEMO_DELIVERY_ENABLED: ${DEMO_DELIVERY_ENABLED:-true}
       SERVER_PORT: 8082
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-db:5432/${POSTGRES_DB:-fooddelivery02}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}

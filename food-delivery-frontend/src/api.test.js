@@ -42,3 +42,12 @@ test('API requests and the tester send credentials, and clearing removes them', 
     setCredentials('', '')
   }
 })
+
+
+test('delivery errors retain structured distance details for checkout diagnostics', async () => {
+ const originalFetch=globalThis.fetch
+ const details={message:'Address is outside the delivery radius',code:'OUTSIDE_DELIVERY_RADIUS',distance:42,maxRadius:15}
+ globalThis.fetch=async()=>new Response(JSON.stringify(details),{status:400})
+ try {await assert.rejects(request('/api/prices/delivery-fee'),error=>error.status===400 && error.details.distance===42 && error.details.maxRadius===15)}
+ finally {globalThis.fetch=originalFetch}
+})

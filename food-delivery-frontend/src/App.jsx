@@ -1,3 +1,7 @@
+import useOrderLiveUpdates, { ORDER_REFRESH_EVENT } from './useOrderLiveUpdates'
+import DeliveryPinMap from './DeliveryPinMap'
+import { validCoordinates } from './preciseLocation'
+import OrderNotifications from './OrderNotifications.jsx'
 import LocationMap from './LocationMap'
 import HomePage from './HomePage'
 import DemoPaymentFields from './DemoPaymentFields'
@@ -105,6 +109,7 @@ export default function App() {
   // Core App State
   const [users, setUsers] = useState([])
   const [currentUser, setCurrentUser] = useState(null)
+  const liveStatus=useOrderLiveUpdates(signedIn ? currentUser : null)
   const [roles, setRoles] = useState([])
   const [restaurants, setRestaurants] = useState([])
   const [restaurantAddresses, setRestaurantAddresses] = useState([])
@@ -116,9 +121,23 @@ export default function App() {
   const [feedbacks, setFeedbacks] = useState([])
   const [pricingRules, setPricingRules] = useState([])
 
+  useEffect(()=>{
+    if(!signedIn || currentUser?.role!=='ADMIN')return
+    let active=true,pending=false,queued=false
+    const refresh=async()=>{
+      if(!active || document.hidden)return
+      if(pending){queued=true;return}pending=true
+      try{const data=await api.getAllOrders();if(active)setOrders(Array.isArray(data)?data:[])}catch{}finally{pending=false;if(queued){queued=false;if(active)queueMicrotask(refresh)}}
+    }
+    const timer=setInterval(refresh,15000)
+    window.addEventListener(ORDER_REFRESH_EVENT,refresh);window.addEventListener('focus',refresh)
+    document.addEventListener('visibilitychange',refresh)
+    return()=>{active=false;clearInterval(timer);window.removeEventListener(ORDER_REFRESH_EVENT,refresh);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh)}
+  },[signedIn,currentUser?.id,currentUser?.role])
+
   // Delivery Fee & Distance Calculation
   const [selectedAddressId, setSelectedAddressId] = useState(null)
-  const [deliveryInfo, setDeliveryInfo] = useState({ distance: 0, deliveryFee: 0, loading: false })
+  const [deliveryInfo, setDeliveryInfo] = useState({ distance: null, deliveryFee: null, loading: false })
   const [paymentMethod, setPaymentMethod] = useState('COD')
   const [demoGateway, setDemoGateway] = useState(null)
   const [demoBusy, setDemoBusy] = useState(false)
@@ -248,6 +267,17 @@ export default function App() {
     latitude: 18.5308,
     longitude: 73.8475
   })
+
+  useEffect(()=>{
+    const existing=restaurantAddresses.find(address=>Number(address.restaurantId)===Number(adminRestAddrForm.restaurantId))
+    if(existing) setAdminRestAddrForm(previous=>({...previous,...existing,restaurantId:previous.restaurantId}))
+  },[adminRestAddrForm.restaurantId,restaurantAddresses])
+
+  useEffect(()=>{
+    if(restaurants.length && !restaurants.some(restaurant=>Number(restaurant.id)===Number(adminRestAddrForm.restaurantId))) {
+      setAdminRestAddrForm(previous=>({...previous,restaurantId:restaurants[0].id}))
+    }
+  },[restaurants,adminRestAddrForm.restaurantId])
 
   const [adminFoodForm, setAdminFoodForm] = useState({
     foodname: '',
@@ -655,29 +685,29 @@ export default function App() {
   useEffect(() => {
     let active=true
     if (!cart.items?.length || !selectedAddressId) {
-      setDeliveryInfo({distance:0,deliveryFee:0,loading:false})
+      setDeliveryInfo({distance:null,deliveryFee:null,loading:false})
       return
     }
-    setDeliveryInfo(previous => ({...previous,loading:true,error:null}))
+    setDeliveryInfo({distance:null,deliveryFee:null,loading:true,error:null})
     const quote = async () => {
       try {
         const dispatch=restaurantAddresses.find(address => Number(address.restaurantId) === Number(cart.restaurantId))
         if (!dispatch) throw new Error('This restaurant needs a dispatch address before checkout. Contact the restaurant.')
         const result=await api.calculateDeliveryFee(dispatch.id,selectedAddressId,cart.cartId)
         if (result?.deliveryFee === undefined) throw new Error('Delivery quote is unavailable. Please retry.')
-        if(active)setDeliveryInfo({distance:result.distance ?? 0,deliveryFee:Number(result.deliveryFee),loading:false})
-      } catch(error) { if(active)setDeliveryInfo({distance:0,deliveryFee:0,loading:false,error:error.message}) }
+        if(active)setDeliveryInfo({distance:result.distance ?? null,maxRadius:result.maxRadius,demo:result.demo===true,deliveryFee:Number(result.deliveryFee),loading:false})
+      } catch(error) { if(active)setDeliveryInfo({distance:Number.isFinite(error.details?.distance)?error.details.distance:null,maxRadius:error.details?.maxRadius,deliveryFee:null,loading:false,error:error.message,outsideRadius:error.details?.code==='OUTSIDE_DELIVERY_RADIUS' || /outside.*delivery radius/i.test(error.message)}) }
     }
     quote()
     return () => {active=false}
-  }, [cart.items,selectedAddressId,cart.totalAmount,cart.restaurantId,restaurantAddresses,quoteVersion])
+  }, [cart.items,selectedAddressId,cart.totalAmount,cart.cartId,cart.restaurantId,restaurantAddresses,quoteVersion])
 
   // Checkout & Order Placement
   const handlePlaceOrder = async () => {
     if (checkoutPending.current) return
     if (!selectedAddressId) { setAddressError(''); setShowAddressModal(true); return }
-    if (deliveryInfo.loading || deliveryInfo.error) {
-      showToast(deliveryInfo.error || 'Wait for the delivery quote', 'error')
+    if (deliveryInfo.loading || deliveryInfo.error || deliveryInfo.deliveryFee == null) {
+      setCartOpen(true)
       return
     }
     if (!currentUser || !currentUser.id) {
@@ -722,7 +752,9 @@ export default function App() {
 
       loadInitialData()
     } catch (err) {
-      showToast(`Order failed: ${err.message}`, 'error')
+      if(err.details?.code==='OUTSIDE_DELIVERY_RADIUS' || /outside.*delivery radius/i.test(err.message)) {
+        setDeliveryInfo({distance:err.details?.distance ?? null,maxRadius:err.details?.maxRadius,deliveryFee:null,loading:false,error:err.message,outsideRadius:true})
+      } else showToast(`Order failed: ${err.message}`, 'error')
     } finally {
       checkoutPending.current = false
       setLoading(false)
@@ -891,13 +923,11 @@ export default function App() {
   const handleAdminAddRestaurantAddress = async (e) => {
     e.preventDefault()
     try {
-      await api.saveRestaurantAddress({
-        ...adminRestAddrForm,
-        shopNo: Number(adminRestAddrForm.shopNo),
-        restaurantId: Number(adminRestAddrForm.restaurantId),
-        latitude: Number(adminRestAddrForm.latitude),
-        longitude: Number(adminRestAddrForm.longitude)
-      })
+      if(!validCoordinates(adminRestAddrForm.latitude,adminRestAddrForm.longitude)) throw new Error('Choose a valid restaurant entrance pin before saving.')
+      const body={...adminRestAddrForm,shopNo:Number(adminRestAddrForm.shopNo),restaurantId:Number(adminRestAddrForm.restaurantId),latitude:Number(adminRestAddrForm.latitude),longitude:Number(adminRestAddrForm.longitude)}
+      const existing=restaurantAddresses.find(address=>Number(address.restaurantId)===Number(adminRestAddrForm.restaurantId))
+      if(existing) await api.updateRestaurantAddress(existing.id,body)
+      else await api.saveRestaurantAddress(body)
       showToast('Restaurant dispatch address saved!', 'success')
       const list = await api.getAllRestaurantAddresses()
       setRestaurantAddresses(list)
@@ -1060,6 +1090,7 @@ export default function App() {
           </nav>
 
           <div className="nav-right">
+            {signedIn && currentUser?.role === 'CUSTOMER' && <OrderNotifications key={`${api.getApiHost()}:${currentUser.id}`} userId={currentUser.id} liveStatus={liveStatus} onOrders={setOrders} onViewOrders={()=>navigate('orders')}/>}
             <button className="theme-toggle" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
               aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>
               {theme === 'light' ? <Moon size={19} /> : <Sun size={19} />}
@@ -1102,7 +1133,7 @@ export default function App() {
             </div>
 
             {/* Cart Button */}
-            <button className="btn-cart" onClick={() => setCartOpen(true)}>
+            <button className="btn-cart" aria-label="Cart" onClick={() => setCartOpen(true)}>
               <ShoppingBag size={17} />
               <span>Cart</span>
               {totalCartItemCount > 0 && <span className="cart-count-badge">{totalCartItemCount}</span>}
@@ -1116,6 +1147,7 @@ export default function App() {
         {/^(customer|admin|owner|delivery)-(login|signup)$/.test(activeTab) && <AuthPortal key={activeTab} portal={activeTab.split('-')[0]} mode={activeTab.split('-')[1]} navigate={navigate} signedIn={signedIn} currentRole={currentUser?.role} onAuthenticated={async ({ account, email, password }) => {
           api.setCredentials(email, password)
           setLoginEmail(email); setLoginPassword(''); setLoginRole(account.role)
+          setCurrentUser(account)
           setSignedIn(true); setShowServerModal(false); setShowUserModal(false)
           navigate(roleDestination(account.role))
           await loadInitialData()
@@ -1131,7 +1163,7 @@ export default function App() {
         {activeTab === 'not-found' && <section className="menu-empty"><h1>Page not found</h1><button className="btn-primary" onClick={() => navigate('home')}>Go home</button></section>}
         {['admin','tester'].includes(activeTab) && currentUser?.role !== 'ADMIN' && <section className="menu-empty"><h2>Administrator access required</h2><button className="filter-pill" onClick={() => navigate('admin-login')}>Administrator login</button><button className="filter-pill" onClick={() => navigate('admin-signup')}>Administrator signup</button></section>}
         {activeTab === 'partner' && !['OWNER','DELIVERY_BOY'].includes(currentUser?.role) && <section className="menu-empty"><h2>Partner access required</h2><button className="filter-pill" onClick={() => navigate('owner-login')}>Restaurant owner login</button><button className="filter-pill" onClick={() => navigate('delivery-login')}>Delivery partner login</button></section>}
-        {activeTab === 'partner' && ['OWNER', 'DELIVERY_BOY'].includes(currentUser?.role) && <PartnerPanel role={currentUser.role} onMenuChanged={loadInitialData} />}
+        {activeTab === 'partner' && ['OWNER', 'DELIVERY_BOY'].includes(currentUser?.role) && <PartnerPanel key={`${currentUser?.id}:${currentUser?.role}`} liveStatus={liveStatus} role={currentUser.role} onMenuChanged={loadInitialData} />}
         {activeTab === 'menu' && (
           <div className="storefront">
             <section className="discovery-heading">
@@ -1366,7 +1398,7 @@ export default function App() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
               <div>
                 <h1 style={{ fontSize: '1.8rem', fontWeight: '800' }}>Order History & Live Tracking</h1>
-                <p style={{ color: 'var(--text-muted)' }}>Track status, review past meals, and simulate delivery pipeline transitions.</p>
+                <p style={{ color: 'var(--text-muted)' }}>Follow your meal from the kitchen to your doorstep. {liveStatus==='live' ? 'Live updates connected.' : 'Automatic refresh is active.'}</p>
               </div>
               <button
                 className="btn-secondary"
@@ -1680,15 +1712,15 @@ try {
                   {/* Create Restaurant Address Form */}
                   <div className="admin-card">
                     <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <MapPin size={18} color="var(--accent)" /> Add Restaurant Dispatch Address
+                      <MapPin size={18} color="var(--accent)" /> Restaurant Dispatch Address
                     </h2>
                     <form onSubmit={handleAdminAddRestaurantAddress}>
                       <div className="form-grid-2">
                         <div className="form-field">
-                          <label>Target Restaurant</label>
+                          <label htmlFor="dispatch-restaurant">Target Restaurant</label>
                           <select
-                            value={adminRestAddrForm.restaurantId}
-                            onChange={(e) => setAdminRestAddrForm({ ...adminRestAddrForm, restaurantId: Number(e.target.value) })}
+                            id="dispatch-restaurant" value={adminRestAddrForm.restaurantId}
+                            onChange={(e) => {const id=Number(e.target.value);const existing=restaurantAddresses.find(address=>Number(address.restaurantId)===id);setAdminRestAddrForm(existing?{...existing,restaurantId:id}:{restaurantId:id,shopNo:'',street:'',area:'',city:'',state:'Maharashtra',pincode:'',latitude:'',longitude:''})}}
                           >
                             {restaurants.map((r) => (
                               <option key={r.id} value={r.id}>
@@ -1750,21 +1782,23 @@ try {
                           <div style={{ display: 'flex', gap: '0.5rem' }}>
                             <input
                               type="number"
-                              step="0.0001"
+                              step="any" aria-label="Restaurant latitude" min="-90" max="90" required
                               value={adminRestAddrForm.latitude}
                               onChange={(e) => setAdminRestAddrForm({ ...adminRestAddrForm, latitude: e.target.value })}
                             />
                             <input
                               type="number"
-                              step="0.0001"
+                              step="any" aria-label="Restaurant longitude" min="-180" max="180" required
                               value={adminRestAddrForm.longitude}
                               onChange={(e) => setAdminRestAddrForm({ ...adminRestAddrForm, longitude: e.target.value })}
                             />
                           </div>
                         </div>
                       </div>
+                      <p className="application-help">Set the kitchen entrance for distance-based delivery. Demo delivery works independently of this fictional pin.</p>
+                      <DeliveryPinMap key={adminRestAddrForm.restaurantId} form={adminRestAddrForm} setForm={setAdminRestAddrForm} disabled={loading} onManualChange={()=>{}}/>
                       <button type="submit" className="btn-primary" style={{ width: '100%' }}>
-                        Save Address (POST /api/restaurant-addresses)
+                        Save restaurant dispatch address
                       </button>
                     </form>
                   </div>
@@ -2786,8 +2820,9 @@ try {
                       </p>
                     )}
 
+                    {deliveryInfo.demo && <div className="demo-delivery-notice" role="status"><strong>Demo delivery</strong><p>These restaurants are fictional. Delivery is simulated, so you can test checkout with your saved address.</p></div>}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: 'var(--text-dim)' }}>
-                      <Truck size={14} /> Estimated Distance: ~{deliveryInfo.distance} km
+                      <Truck size={14} /> {deliveryInfo.demo ? 'Demo delivery - available to your selected address' : deliveryInfo.loading ? 'Checking delivery distance...' : deliveryInfo.distance != null ? `Estimated distance: ${deliveryInfo.distance} km${deliveryInfo.maxRadius != null ? ` (delivery limit: ${deliveryInfo.maxRadius} km)` : ''}` : selectedAddressId ? 'Delivery distance unavailable' : 'Select an address to check delivery'}
                     </div>
                   </div>
 
@@ -2811,12 +2846,12 @@ try {
                       <span>₹{(cart.totalAmount || 0).toFixed(2)}</span>
                     </div>
                     <div className="bill-row">
-                      <span>Delivery Fee ({deliveryInfo.distance} km)</span>
-                      <span>{deliveryInfo.deliveryFee === 0 ? 'FREE' : `₹${deliveryInfo.deliveryFee.toFixed(2)}`}</span>
+                      <span>{deliveryInfo.demo ? 'Demo delivery fee' : 'Delivery Fee'}{deliveryInfo.distance != null ? ` (${deliveryInfo.distance} km)` : ''}</span>
+                      <span>{deliveryInfo.error ? 'Unavailable' : deliveryInfo.deliveryFee == null || deliveryInfo.loading ? 'Pending' : deliveryInfo.deliveryFee === 0 ? 'FREE' : '\u20b9' + deliveryInfo.deliveryFee.toFixed(2)}</span>
                     </div>
                     <div className="bill-row total">
                       <span>Total Amount</span>
-                      <span style={{ color: 'var(--primary)' }}>₹{grandTotal.toFixed(2)}</span>
+                      <span style={{ color: 'var(--primary)' }}>{deliveryInfo.error || deliveryInfo.deliveryFee == null ? 'Awaiting delivery quote' : '\u20b9' + grandTotal.toFixed(2)}</span>
                     </div>
                   </div>
                 </>
@@ -2825,10 +2860,10 @@ try {
 
             {cart.items.length > 0 && (
               <div className="drawer-footer">
-                {deliveryInfo.error && <p role="alert" className="login-error">{deliveryInfo.error} <button className="application-text-link" onClick={() => setQuoteVersion(value => value+1)}>Retry delivery quote</button></p>}
+                {deliveryInfo.error && <div role="alert" className="delivery-quote-notice"><strong>{deliveryInfo.outsideRadius ? 'Delivery is not available for this address' : 'Delivery quote unavailable'}</strong><p>{deliveryInfo.outsideRadius ? deliveryInfo.distance != null ? `The saved pins are ${deliveryInfo.distance} km apart. This restaurant delivers within ${deliveryInfo.maxRadius} km. Check the selected entrance pin or choose a closer restaurant.` : 'This address is beyond the restaurant delivery area. Check your entrance pin or choose a closer restaurant.' : deliveryInfo.error}</p><div><button type="button" className="application-text-link" onClick={()=>{setAddressError('');setShowAddressModal(true)}}>Choose another delivery location</button><button type="button" className="application-text-link" onClick={() => setQuoteVersion(value => value+1)}>Retry delivery quote</button></div></div>}
                 <button
                   className="btn-place-order"
-                  disabled={loading || deliveryInfo.loading}
+                  disabled={loading || deliveryInfo.loading || Boolean(deliveryInfo.error) || Boolean(selectedAddressId && deliveryInfo.deliveryFee == null)}
                   onClick={handlePlaceOrder}
                 >
                   {loading ? (
@@ -2837,7 +2872,7 @@ try {
                     </>
                   ) : (
                     <>
-                      {!selectedAddressId ? 'Add delivery address to continue' : deliveryInfo.loading ? 'Calculating delivery…' : `Place Order • ₹${grandTotal.toFixed(2)}`} <ArrowRight size={18} />
+                      {!selectedAddressId ? 'Add delivery address to continue' : deliveryInfo.error ? 'Delivery unavailable - update location' : deliveryInfo.loading || deliveryInfo.deliveryFee == null ? 'Calculating delivery…' : `Place Order • ₹${grandTotal.toFixed(2)}`} <ArrowRight size={18} />
                     </>
                   )}
                 </button>

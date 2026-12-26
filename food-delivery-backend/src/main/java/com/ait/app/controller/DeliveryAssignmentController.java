@@ -10,6 +10,7 @@ import java.util.*;
 
 @RestController @RequiredArgsConstructor
 public class DeliveryAssignmentController {
+ private final com.ait.app.live.OrderLiveEvents liveEvents;
  private final OrderRepository orders;
  private final DeliveryPartnerRepository partners;
  public record Assignment(Long partnerId) {}
@@ -26,7 +27,8 @@ public class DeliveryAssignmentController {
   var partner = partners.findForAssignment(request.partnerId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Delivery partner not found"));
   if (!partner.isActive() || !partner.isAvailable()) throw new ResponseStatusException(HttpStatus.CONFLICT,"Delivery partner is unavailable");
   if (orders.findAll().stream().anyMatch(other -> other.getId()!=order.getId() && other.getDeliveryPartner()!=null && other.getDeliveryPartner().getId().equals(partner.getId()) && !Set.of("DELIVERED","CANCELLED").contains(other.getOrderStatus()))) throw new ResponseStatusException(HttpStatus.CONFLICT,"Delivery partner already has an active assignment");
-  order.setDeliveryPartner(partner);orders.save(order);
+  String previousEmail=order.getDeliveryPartner()==null?null:order.getDeliveryPartner().getEmail();
+  order.setDeliveryPartner(partner);orders.save(order);liveEvents.publish(order,previousEmail);
   return Map.of("partnerId",partner.getId(),"partnerName",partner.getName());
  }
 }

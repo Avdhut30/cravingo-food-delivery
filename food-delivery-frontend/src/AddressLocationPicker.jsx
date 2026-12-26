@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { loadMaps } from './LocationMap'
+import DeliveryPinMap from './DeliveryPinMap'
+import { validCoordinates } from './preciseLocation.js'
 
-export default function AddressLocationPicker({ form, setForm, disabled, onManualChange }) {
+export default function AddressLocationPicker({ form, setForm, disabled, onManualChange, accuracy }) {
  const container = useRef(null), resources = useRef(null), latest = useRef(null)
  const [ready,setReady] = useState(false)
  const [error, setError] = useState(''), [suggestion, setSuggestion] = useState(null)
  const [search, setSearch] = useState(''), [searching, setSearching] = useState(false)
  const revision = useRef(0)
- const valid = form.latitude !== '' && form.longitude !== '' && Number.isFinite(Number(form.latitude)) && Number.isFinite(Number(form.longitude)) && Math.abs(Number(form.latitude)) <= 90 && Math.abs(Number(form.longitude)) <= 180
+ const valid = validCoordinates(form.latitude,form.longitude)
  latest.current = { form, setForm, disabled, onManualChange }
  const key = import.meta.env.VITE_GOOGLE_MAPS_API_KEY
  useEffect(() => {
@@ -17,6 +19,7 @@ export default function AddressLocationPicker({ form, setForm, disabled, onManua
    if (!active) return
    const map = new maps.Map(container.current, { center: {lat:20.5937,lng:78.9629}, zoom:5, mapId:import.meta.env.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID', streetViewControl:false })
    const marker = new maps.marker.AdvancedMarkerElement({ map, gmpDraggable:true, title:'Delivery entrance: drag to adjust' })
+   const circle = new maps.Circle({map,radius:0,clickable:false,strokeColor:'#2563eb',fillColor:'#2563eb',fillOpacity:0.12})
    const select = position => {
     if (latest.current.disabled) return
     latest.current.onManualChange()
@@ -25,9 +28,9 @@ export default function AddressLocationPicker({ form, setForm, disabled, onManua
    const click = map.addListener('click', event => { if(event.latLng) select(event.latLng.toJSON()) })
    const drag = () => { const p = marker.position; if(p) select({lat:typeof p.lat === 'function' ? p.lat() : p.lat,lng:typeof p.lng === 'function' ? p.lng() : p.lng}) }
    marker.addEventListener('gmp-dragend', drag)
-   resources.current = {map,marker,maps,select}
+   resources.current = {map,marker,circle,maps,select}
    setReady(true);setError('')
-   resources.current.cleanup = () => {click.remove();marker.removeEventListener('gmp-dragend',drag);marker.map=null}
+   resources.current.cleanup = () => {click.remove();marker.removeEventListener('gmp-dragend',drag);marker.map=null;circle.setMap(null)}
   }).catch(() => {if(active) setError('The map is temporarily unavailable. Use your current location or enter coordinates manually.')})
   return () => {active=false;revision.current++;resources.current?.cleanup?.();resources.current=null}
  }, [key])
@@ -35,10 +38,12 @@ export default function AddressLocationPicker({ form, setForm, disabled, onManua
   const r=resources.current
   if(!r) return
   r.marker.gmpDraggable=!disabled
-  if(!valid) {r.marker.position=null;return}
+  if(!valid) {r.marker.position=null;r.circle.setRadius(0);return}
   const position={lat:Number(form.latitude),lng:Number(form.longitude)}
-  r.marker.position=position;r.map.panTo(position);r.map.setZoom(19)
- }, [form.latitude,form.longitude,valid,disabled,ready])
+  r.marker.position=position;r.circle.setCenter(position);r.circle.setRadius(accuracy || 0)
+  if(accuracy>0) r.map.fitBounds(r.circle.getBounds(),30)
+  else {r.map.panTo(position);r.map.setZoom(18)}
+ }, [form.latitude,form.longitude,valid,disabled,ready,accuracy])
  useEffect(() => {revision.current++;setSuggestion(null)},[form.latitude,form.longitude])
  async function findAddress() {
   const request=++revision.current
@@ -76,7 +81,7 @@ export default function AddressLocationPicker({ form, setForm, disabled, onManua
    <p>Click the map or drag the pin to your building entrance. Confirm the street and house details below.</p>
    <button type="button" className="btn-secondary" disabled={disabled || searching || !valid} onClick={suggestAddress}>{searching?'Looking up address…':'Suggest address from pin'}</button>
    {suggestion && <div><p>{suggestion.label}</p><button className="btn-secondary" type="button" onClick={()=>{setForm(previous=>({...previous,...Object.fromEntries(Object.entries(suggestion.fields).filter(([,value])=>value))}));setSuggestion(null)}}>Use suggested address</button></div>}
-  </> : <p>Select your current location above, or enter your delivery coordinates manually.</p>}
+  </> : <DeliveryPinMap form={form} setForm={setForm} accuracy={accuracy} disabled={disabled} onManualChange={onManualChange}/>}
   {error && <p role="alert">{error}</p>}
  </section>
 }

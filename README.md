@@ -158,15 +158,24 @@ external services require their own configuration.
 ## Precise customer delivery location
 
 In Cart, choose Add New and Use my current location. The browser requests a fresh,
-high-accuracy GPS fix for up to 20 seconds and retains the most accurate reading.
-It stops early at a reported accuracy of 10 metres or better. This is a target,
+high-accuracy device location for up to 15 seconds and retains the most accurate reading.
+It stops early at a reported accuracy of 30 metres or better. After 3.5 seconds
+(or a temporary precise-provider error), it also tries the standard browser
+location provider with fresh readings. A coarse fix is shown immediately and
+can be corrected while refinement continues. This is a target,
 not a guarantee; desktops and indoor devices may report much larger uncertainty.
 Customers should confirm their building entrance and flat details before saving.
 GPS collection stops when the address dialog closes; this does not enable ongoing
 customer tracking.
 
-For the interactive map, draggable entrance pin, address search, and optional
-reverse-geocoded address suggestions, create `food-delivery-frontend/.env.local`:
+Without a Google Maps key, Choose location on map opens a Leaflet/OpenStreetMap
+picker with a draggable entrance pin and an accuracy circle. Map tiles load only
+when the customer opens the map; no fallback request goes to an IP-geolocation
+service. Map imagery needs internet access. Address fields remain manual. For
+production scale, review OpenStreetMap tile usage policy or configure a suitable
+map provider: https://operations.osmfoundation.org/policies/tiles/.
+
+For Google Maps address search and optional reverse-geocoded suggestions, create `food-delivery-frontend/.env.local`:
 
 ```dotenv
 VITE_GOOGLE_MAPS_API_KEY=your_browser_key
@@ -176,8 +185,80 @@ VITE_GOOGLE_MAPS_MAP_ID=your_map_id
 Enable Maps JavaScript API and Geocoding API in the Google Cloud project with
 billing configured. Restrict the browser key to your localhost/deployment HTTP
 referrers and only the required APIs. Restart Vite after setting environment
-variables. Without a key, GPS and manual coordinates still work. Suggestions are
+variables. Without a key, device location, the OpenStreetMap entrance picker, and manual coordinates work. Suggestions are
 applied only when the customer chooses Use suggested address; verify postcode,
 street, house and building details. Production geolocation requires HTTPS.
 
 Location checks: `cd food-delivery-frontend && node --test src/preciseLocation.test.js`.
+
+## Customer order notifications
+
+Signed-in customers have an order-notification bell in the header. The app checks
+order status every 10 seconds while the page is visible and refreshes immediately
+when returning to the tab. New orders and changes to confirmed, preparing,
+out-for-delivery, delivered, and cancelled produce unread updates. My Orders is
+updated automatically from the same authenticated response.
+
+The first successful response establishes a quiet baseline, so signing in does not
+replay old order history. The panel supports marking updates as read and opening
+My Orders. Temporary connection failures retry automatically. Notifications remain
+in memory for the current signed-in session and are cleared on sign-out or reload.
+No email, SMS, browser push permission, or closed-browser delivery is included.
+Only observed status changes are shown; changes between refreshes may be skipped.
+
+### Troubleshooting desktop location
+
+On Windows, Edge relies on the Windows location service. If a search fails, check
+Windows Settings > Privacy & security > Location, including desktop app access,
+and allow Location for this site using the icon beside the browser address.
+The app cannot enable operating-system services or guarantee GPS-level precision
+on a laptop. It never treats an old draft coordinate as a newly acquired fix.
+Failed searches end after 15 seconds; users can retry or choose an entrance pin.
+Location access requires localhost or HTTPS. Test code uses simulated readings;
+a successful automated test does not verify the physical device's location.
+
+## Delivery-area troubleshooting
+
+Delivery eligibility uses the saved restaurant dispatch and customer address pins.
+Out-of-radius responses include the computed distance and configured delivery limit.
+The cart displays unavailable quotes without inventing a zero distance or free fee,
+and disables order submission until a valid quote is available. A mismatched street
+label does not correct a wrong coordinate automatically.
+
+Administrators can select a restaurant under Admin Hub > Restaurants & Addresses,
+check its existing dispatch coordinates, and use the entrance map to correct the
+pin. Saving updates the existing address instead of creating another record. Use
+the confirmed kitchen entrance coordinates; restaurant and customer pins are separate.
+Restart the backend after updating the structured delivery-error handling.
+
+## Fictional restaurant delivery mode
+
+All restaurants in this project are demo entries. The local profile enables
+`app.delivery.demo-enabled` by default, and Docker Compose passes
+`DEMO_DELIVERY_ENABLED=true` by default. Demo delivery accepts a saved customer
+address without applying a real-world radius to the fictional kitchen pin. It uses
+the active pricing rule's base fee (default INR 30), or free delivery above the
+configured threshold (default INR 500). No road/GPS distance is fabricated or used
+to price a demo order. The cart labels both the delivery and its fee as simulated.
+Account, cart, and address ownership checks still apply.
+
+To test physical distance/radius behaviour, set `DEMO_DELIVERY_ENABLED=false` and
+restart the backend. Other deployments default to distance-based delivery unless
+demo mode is explicitly enabled. A demo checkout does not dispatch a real courier.
+
+## Live order workflow
+
+All four signed-in panels share one authenticated SSE connection per tab through
+`GET /api/orders/events`. Order creation, acceptance/rejection, status transitions,
+cancellation, and assignment publish refresh events after the database transaction
+commits. Only the customer, restaurant owner, assigned/previous delivery partner,
+and administrators receive the event. Events contain no order details; each panel
+refetches its existing authorized endpoint. Basic credentials stay in request
+headers, never URL parameters or browser storage.
+
+Customers retain the notification bell; owners receive incoming orders and can
+accept or reject them; assigned partners receive pickups; admins monitor updates.
+Heartbeat, reconnect, visibility/focus refresh, and polling fallback recover missed
+updates. Disconnecting/signing out aborts the stream. Deploy behind an SSE-capable
+proxy with buffering disabled and a read timeout above 45 seconds. This in-memory
+broker supports a single backend instance; multiple replicas need a shared event bus.

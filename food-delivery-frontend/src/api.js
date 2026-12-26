@@ -1,3 +1,4 @@
+import { subscribeOrderEvents } from './orderStream.js'
 // ==============================================================================
 // Food Delivery API Service Layer (Group B02 Platform)
 // Dynamic endpoint resolution, raw request execution, and full endpoint catalog
@@ -100,6 +101,7 @@ export const request = async (path, options = {}) => {
       const errorMsg = (data && data.message) || (data && data.error) || (typeof data === 'string' && data) || `HTTP ${response.status}: ${response.statusText}`
       const error = new Error(errorMsg)
       error.status = response.status
+      error.details = data && typeof data === 'object' ? data : null
       throw error
     }
 
@@ -1143,3 +1145,5 @@ export const API_CATALOG = [
 
 export const getPartnerPanel = delivery => request(`/api/${delivery ? 'delivery' : 'owner'}/panel`)
 export const advancePartnerOrder = (delivery, id, status) => request(`/api/${delivery ? 'delivery' : 'owner'}/panel/orders/${id}?status=${encodeURIComponent(status)}`, { method: 'PUT' })
+
+export const subscribeToOrders = (onChange,onConnection) => subscribeOrderEvents({url:`${activeApiHost}/api/orders/events`,headers:authHeaders(),onChange,onConnection})

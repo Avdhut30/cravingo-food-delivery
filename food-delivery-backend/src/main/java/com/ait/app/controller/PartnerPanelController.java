@@ -13,6 +13,7 @@ import java.util.*;
 @RestController
 @RequiredArgsConstructor
 public class PartnerPanelController {
+    private final com.ait.app.live.OrderLiveEvents liveEvents;
     private final RestaurantRepository restaurants;
     private final OrderRepository orders;
     private final DeliveryPartnerRepository partners;
@@ -45,7 +46,7 @@ public class PartnerPanelController {
         if (!owns(order, principal, delivery)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         String next = delivery ? Map.of("PREPARING", "OUT_FOR_DELIVERY", "OUT_FOR_DELIVERY", "DELIVERED").get(order.getOrderStatus())
             : Map.of("PLACED", "CONFIRMED", "CONFIRMED", "PREPARING").get(order.getOrderStatus());
-        if (!status.equals(next)) throw new ResponseStatusException(HttpStatus.CONFLICT, "Invalid order transition");
-        order.setOrderStatus(status); orders.save(order); return row(order);
+        if (!status.equals(next) && !( !delivery && "PLACED".equals(order.getOrderStatus()) && "CANCELLED".equals(status))) throw new ResponseStatusException(HttpStatus.CONFLICT, "Invalid order transition");
+        order.setOrderStatus(status); orders.save(order); liveEvents.publish(order); return row(order);
     }
 }
