@@ -58,7 +58,7 @@ services:
       context: ./food-delivery-frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://194.242.57.93:8082/api/users}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-same-origin}
     container_name: fooddelivery-frontend02
     restart: unless-stopped
     ports:

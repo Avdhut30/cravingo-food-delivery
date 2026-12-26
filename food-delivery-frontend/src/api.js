@@ -1,3 +1,4 @@
+import { chooseApiHost } from './apiHost.js'
 import { subscribeOrderEvents } from './orderStream.js'
 // ==============================================================================
 // Food Delivery API Service Layer (Group B02 Platform)
@@ -7,28 +8,9 @@ import { subscribeOrderEvents } from './orderStream.js'
 const STORAGE_KEY_API_HOST = 'food_delivery_api_host'
 
 export const resolveApiBase = () => {
-  // 1. Check user custom host from localStorage
-  if (typeof window !== 'undefined') {
-    const savedHost = localStorage.getItem(STORAGE_KEY_API_HOST)
-    if (savedHost && savedHost.trim().length > 0) {
-      return savedHost.trim().replace(/\/+$/, '')
-    }
-  }
-
-  // 2. Check Vite env variable
-  const envUrl = import.meta.env?.VITE_API_BASE_URL
-  if (envUrl && !envUrl.includes('localhost') && !envUrl.includes('127.0.0.1')) {
-    try {
-      const u = new URL(envUrl)
-      return `${u.protocol}//${u.host}`
-    } catch {
-      return 'http://194.242.57.93:8082'
-    }
-  }
-
-  // 3. Fallback to current host or default backend port
-  const hostname = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : 'localhost'
-  return `http://${hostname}:8082`
+ let savedHost
+ try {savedHost=typeof window!=='undefined' ? localStorage.getItem(STORAGE_KEY_API_HOST) : null}catch{}
+ return chooseApiHost({location:typeof window!=='undefined'?window.location:null,savedHost,configuredHost:import.meta.env?.VITE_API_BASE_URL})
 }
 
 let activeApiHost = resolveApiBase()
@@ -40,14 +22,14 @@ export const setApiHost = (newHost) => {
   const cleaned = newHost.trim().replace(/\/+$/, '')
   activeApiHost = cleaned
   if (typeof window !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY_API_HOST, cleaned)
+    try {localStorage.setItem(STORAGE_KEY_API_HOST, cleaned)}catch{}
   }
   return activeApiHost
 }
 
 export const resetApiHost = () => {
   if (typeof window !== 'undefined') {
-    localStorage.removeItem(STORAGE_KEY_API_HOST)
+    try {localStorage.removeItem(STORAGE_KEY_API_HOST)}catch{}
   }
   activeApiHost = resolveApiBase()
   return activeApiHost

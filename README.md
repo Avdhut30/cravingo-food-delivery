@@ -262,3 +262,39 @@ Heartbeat, reconnect, visibility/focus refresh, and polling fallback recover mis
 updates. Disconnecting/signing out aborts the stream. Deploy behind an SSE-capable
 proxy with buffering disabled and a read timeout above 45 seconds. This in-memory
 broker supports a single backend instance; multiple replicas need a shared event bus.
+
+## Run on your phone
+
+1. Connect the phone and PC to the same Wi-Fi. Start Docker Desktop and run
+   `bash start-backend.sh` on the PC.
+2. From the repository root in Git Bash run:
+   `powershell.exe -ExecutionPolicy Bypass -File ./start-mobile.ps1`.
+3. Open the network URL printed by the script on your phone (port 4002).
+   Keep the PC and its terminal running. The PC IP can change after reconnecting.
+
+The frontend routes APIs and authenticated live order streams through `/backend`.
+The phone does not need direct access to port 8082. Existing custom API hosts are
+still supported through Account > Connection settings. Restart Vite after changing
+proxy configuration. For Docker builds use `VITE_API_BASE_URL=same-origin`.
+
+If Windows Firewall blocks the phone, allow Node.js on your trusted Private
+network. An administrator can add a rule limited to the local subnet:
+
+```powershell
+New-NetFirewallRule -DisplayName "CravinGo phone access" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 4002 -Profile Private -RemoteAddress LocalSubnet
+```
+
+HTTP over a LAN IP cannot use browser GPS. Manual addresses and entrance-pin maps
+remain available. For Android GPS testing over USB, enable USB debugging and
+approve your PC on the phone, then run `adb reverse tcp:4002 tcp:4002` and open
+`http://localhost:4002` in Chrome on the phone. Android Studio's adb is normally at
+`%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`. For wireless GPS on Android
+or iPhone, serve this same-origin setup behind a trusted HTTPS endpoint; simply
+changing an HTTP URL to HTTPS does not install a certificate or enable TLS.
+
+For Android USB setup with an installed Android Studio SDK, run from the project
+root: `powershell.exe -ExecutionPolicy Bypass -File ./start-android-usb.ps1`.
+The helper requires exactly one USB-debugging-authorized phone, verifies the app
+proxy, and forwards only port 4002. It does not enable debugging or approve a PC
+on the phone automatically. Open `http://localhost:4002` in Android Chrome after
+it succeeds; keep USB connected and grant the website location permission.

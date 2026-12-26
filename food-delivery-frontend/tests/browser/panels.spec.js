@@ -7,9 +7,9 @@ async function fixture(page,role='CUSTOMER',options={}) {
  const state={user,restaurant,food,cart:{cartId:10,restaurantId:107,items:[],totalAmount:0},orders:[],requests:[],...options}
  state.users=role==='ADMIN'?[user,{id:2,name:'Other Customer',email:'other@example.test',role:'CUSTOMER',addresses:[]}]:[user]
  await page.route('**/*',async route => {
-  const url=new URL(route.request().url()), path=url.pathname, method=route.request().method()
+  const url=new URL(route.request().url()), path=url.pathname.replace(/^\/backend(?=\/|$)/,'') || '/', method=route.request().method()
   if(url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return route.abort()
-  if(url.port==='4174') return route.continue()
+  if(url.port==='4174' && !url.pathname.startsWith('/backend/')) return route.continue()
   const request=route.request();state.requests.push({path,method,body:request.postDataJSON()})
   const reply=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)})
   if(path==='/actuator/health')return reply({status:'UP'})
@@ -489,4 +489,66 @@ test('restaurant owners can reject an incoming order',async({page})=>{
  await page.getByRole('button',{name:'Reject order',exact:true}).click()
  await expect(page.getByText('CANCELLED',{exact:true})).toBeVisible()
  expect(state.partnerStatus).toBe('CANCELLED')
+})
+
+
+async function expectPhoneWidth(page) {
+ const sizes=await page.evaluate(()=>({viewport:innerWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth}))
+ expect(sizes.document).toBeLessThanOrEqual(sizes.viewport+1)
+ expect(sizes.body).toBeLessThanOrEqual(sizes.viewport+1)
+ for(const selector of ['.nav-right','.main-content','.cart-drawer','.modal-box','.notification-panel']) {
+  for(const node of await page.locator(selector).all()) {
+   if(!await node.isVisible())continue
+   const bounds=await node.boundingBox()
+   expect(bounds.x,selector).toBeGreaterThanOrEqual(-1)
+   expect(bounds.x+bounds.width,selector).toBeLessThanOrEqual(sizes.viewport+1)
+  }
+ }
+}
+
+test.describe('phone layouts',()=>{
+ test.use({isMobile:true,hasTouch:true})
+ for(const width of [360,390,430])test(`customer completes mobile checkout at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:844})
+  const state=await fixture(page,'CUSTOMER',{demoDelivery:true})
+  await page.getByRole('button',{name:'CravinGo home',exact:true}).click()
+  await expect(page.getByRole('heading',{name:/Every mood/})).toBeVisible()
+  await expectPhoneWidth(page)
+  await openCart(page)
+  await expectPhoneWidth(page)
+  await page.getByRole('button',{name:'+ Add New',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'Add delivery address'})
+  await expectPhoneWidth(page)
+  const fontSize=await dialog.getByLabel('Flat / house number',{exact:true}).evaluate(node=>parseFloat(getComputedStyle(node).fontSize))
+  expect(fontSize).toBeGreaterThanOrEqual(16)
+  await fillAddress(page)
+  await page.getByRole('button',{name:'Cash on delivery',exact:true}).click()
+  await page.getByRole('button',{name:/Place Order/}).click()
+  await expect(page.getByRole('heading',{name:'Order History & Live Tracking'})).toBeVisible()
+  await expectPhoneWidth(page)
+  await page.getByRole('button',{name:/Order notifications/}).click()
+  await expect(page.getByRole('region',{name:'Order notifications'})).toBeVisible()
+  await expectPhoneWidth(page)
+  if(width===390)await page.screenshot({path:'../.publish/phone-layout-preview.png'})
+  expect(state.orders).toHaveLength(1)
+  expect(state.requests.length).toBeGreaterThan(0)
+ })
+ test('administrator phone forms and tables stay within the screen',async({page})=>{
+  await page.setViewportSize({width:360,height:800})
+  await fixture(page,'ADMIN')
+  for(const name of ['Restaurants & Addresses','Security Roles','Delivery Pricing Rules','Users & User Addresses']) {
+   await page.getByRole('button',{name:new RegExp(name)}).click()
+   await expectPhoneWidth(page)
+  }
+ })
+ for(const role of ['OWNER','DELIVERY_BOY'])test(`${role} panel works on a phone`,async({page})=>{
+  await page.setViewportSize({width:360,height:800})
+  await fixture(page,role)
+  await expectPhoneWidth(page)
+  if(role==='OWNER') {
+   await page.getByRole('button',{name:'Manage menu',exact:true}).click()
+   await expect(page.getByRole('button',{name:'Edit Masala Bhendi',exact:true})).toBeVisible()
+   await expectPhoneWidth(page)
+  } else await expect(page.getByRole('button',{name:'Mark out for delivery',exact:true})).toBeVisible()
+ })
 })

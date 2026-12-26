@@ -1655,7 +1655,7 @@ try {
             {adminSubTab === 'applications' && <OnboardingReview onApproved={loadInitialData} />}
             {adminSubTab === 'restaurants' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '1.5rem' }}>
+                <div className="admin-responsive-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '1.5rem' }}>
                   {/* Create Restaurant Form */}
                   <div className="admin-card">
                     <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -2110,7 +2110,7 @@ try {
 
             {/* SUBTAB: SECURITY ROLES */}
             {adminSubTab === 'roles' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '350px 1fr', gap: '1.5rem' }}>
+              <div className="admin-responsive-grid" style={{ display: 'grid', gridTemplateColumns: '350px 1fr', gap: '1.5rem' }}>
                 <div className="admin-card">
                   <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <ShieldCheck size={18} color="var(--primary)" /> Add System Role
@@ -2197,7 +2197,7 @@ try {
 
             {/* SUBTAB: DELIVERY PRICING RULES */}
             {adminSubTab === 'pricing' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '400px 1fr', gap: '1.5rem' }}>
+              <div className="admin-responsive-grid" style={{ display: 'grid', gridTemplateColumns: '400px 1fr', gap: '1.5rem' }}>
                 <div className="admin-card">
                   <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <DollarSign size={18} color="var(--primary)" /> Configure Distance Pricing
