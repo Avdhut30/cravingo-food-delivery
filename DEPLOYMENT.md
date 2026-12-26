@@ -12,7 +12,7 @@ Enter these in Render, replacing placeholders privately:
 
 ```dotenv
 SPRING_PROFILES_ACTIVE=prod,cloud-demo
-SPRING_DATASOURCE_URL=jdbc:postgresql://YOUR_NEON_HOST/neondb?sslmode=verify-full
+SPRING_DATASOURCE_URL=jdbc:postgresql://YOUR_NEON_HOST/neondb?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory
 SPRING_DATASOURCE_USERNAME=YOUR_NEON_ROLE
 SPRING_DATASOURCE_PASSWORD=YOUR_NEON_PASSWORD
 APP_BOOTSTRAP_EMAIL=YOUR_ADMIN_EMAIL
